@@ -6,7 +6,7 @@ import { asyncHandler, httpError } from "../middleware/errors.js";
 import { requireRole, ADMIN, GUARD, RESIDENT, isResident } from "../middleware/auth.js";
 import { logSaved } from "../utils/log.js";
 import { fmtDateTime, pick, str } from "../utils/format.js";
-import { notifyFlat, notifyRoles } from "../utils/notify.js";
+import { bus, notifyFlat, notifyRoles } from "../utils/notify.js";
 
 const router = Router();
 // Maintenance staff have no reason to see the visitor register
@@ -62,22 +62,29 @@ router.post("/", asyncHandler(async (req, res) => {
   );
   logSaved("visitors", doc);
 
+  bus.emit("visitors:updated", {
+    action: "created",
+    id: doc.id,
+    flat: doc.flat,
+    status: doc.status,
+  });
+
   if (isResident(req.user)) {
-    await notifyRoles([ADMIN, GUARD], {
+    notifyRoles([ADMIN, GUARD], {
       type: "Visitor", title: "Guest pre-approved",
       message: `${doc.resident} (${doc.flat}) pre-approved ${doc.name} – ${doc.purpose}, ${fmtDateTime(doc.visitTime)}.`,
       link: "/visitors", refId: doc.id, createdBy: req.user.name,
-    });
+    }).catch(() => {});
   } else {
     const waiting = doc.status === "Pending";
-    await notifyFlat(doc.flat, {
+    notifyFlat(doc.flat, {
       type: "Visitor",
       title: waiting ? "Visitor waiting for your approval" : doc.status === "Checked In" ? "Visitor checked in" : "Visitor registered",
       message: waiting
         ? `${doc.name} (${doc.purpose}) is at the gate for ${doc.flat}. Please approve or reject.`
         : `${doc.name} (${doc.purpose}) was ${doc.status === "Checked In" ? "checked in" : "registered"} for ${doc.flat} at ${fmtDateTime(doc.visitTime)}.`,
       link: "/security", refId: doc.id, createdBy: req.user.name,
-    });
+    }).catch(() => {});
   }
   res.status(201).json(doc);
 }));
@@ -111,20 +118,27 @@ router.patch("/:id", asyncHandler(async (req, res) => {
   await doc.save();
   logSaved("visitors (updated)", doc);
 
+  bus.emit("visitors:updated", {
+    action: "updated",
+    id: doc.id,
+    flat: doc.flat,
+    status: doc.status,
+  });
+
   if (status && status !== before) {
     if (isResident(req.user)) {
-      await notifyRoles([ADMIN, GUARD], {
+      notifyRoles([ADMIN, GUARD], {
         type: "Visitor", title: `Visitor ${status.toLowerCase()} by resident`,
         message: `${req.user.name} (${doc.flat}) ${status.toLowerCase()} ${doc.name}.`,
         link: "/visitors", refId: doc.id, createdBy: req.user.name,
-      });
+      }).catch(() => {});
     } else {
       const words = { Approved: "was approved at the gate", Rejected: "was denied entry", "Checked In": "has checked in", "Checked Out": "has checked out" };
-      await notifyFlat(doc.flat, {
+      notifyFlat(doc.flat, {
         type: "Visitor", title: `Visitor ${status.toLowerCase()}`,
         message: `${doc.name} ${words[status] || `is now ${status}`}${status === "Checked In" ? ` at ${fmtDateTime(doc.checkedInAt)}` : ""}.`,
         link: "/security", refId: doc.id, createdBy: req.user.name,
-      });
+      }).catch(() => {});
     }
   }
   res.json(doc);
@@ -158,6 +172,12 @@ router.delete("/:id", asyncHandler(async (req, res) => {
 
   await Visitor.deleteOne({ _id: doc._id });
   logSaved("visitors (deleted)", doc);
+  bus.emit("visitors:updated", {
+    action: "deleted",
+    id: doc.id,
+    flat: doc.flat,
+    status: "Deleted",
+  });
   res.json({ deleted: doc.id, id: doc.id });
 }));
 

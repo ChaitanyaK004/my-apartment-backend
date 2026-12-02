@@ -20,6 +20,9 @@ const schema = new mongoose.Schema(
   { timestamps: true, id: false }
 );
 
+schema.index({ visitTime: -1 });
+schema.index({ flat: 1, visitTime: -1 });
+
 schema.set("toJSON", {
   transform(doc, ret) {
     delete ret._id;
