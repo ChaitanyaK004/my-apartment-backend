@@ -5,7 +5,7 @@ import { createWithId } from "../utils/nextId.js";
 import { asyncHandler, httpError } from "../middleware/errors.js";
 import { logSaved } from "../utils/log.js";
 import { pick, str } from "../utils/format.js";
-import { requireRole, ADMIN, isResident } from "../middleware/auth.js";
+import { requireRole, ADMIN, isAdmin, isResident } from "../middleware/auth.js";
 import User from "../models/User.js";
 import { notifyFlat, notifyUsers } from "../utils/notify.js";
 
@@ -248,10 +248,31 @@ router.patch("/bookings/:id/cancel", asyncHandler(async (req, res) => {
   res.json(doc);
 }));
 
-router.delete("/bookings/:id", requireRole(ADMIN), asyncHandler(async (req, res) => {
-  const doc = await FacilityBooking.findOneAndDelete({ id: req.params.id });
+router.delete("/bookings/:id", asyncHandler(async (req, res) => {
+  const doc = await FacilityBooking.findOne({
+    $or: [
+      { id: req.params.id },
+      { id: req.params.id.trim() },
+      ...(mongoose.isValidObjectId(req.params.id) ? [{ _id: req.params.id }] : []),
+    ],
+  });
   if (!doc) throw httpError(404, "Booking not found");
-  res.json({ deleted: req.params.id });
+
+  const role = String(req.user?.role || "").trim().toLowerCase();
+  const isAuthAdmin = isAdmin(req.user) || role === "admin" || role === "secretary";
+  if (isResident(req.user)) {
+    const userFlat = String(req.user?.flat || "").trim().toUpperCase();
+    const docFlat = String(doc.flat || "").trim().toUpperCase();
+    if (!userFlat || docFlat !== userFlat) {
+      throw httpError(403, "You can only delete your own facility bookings");
+    }
+  } else if (!isAuthAdmin) {
+    throw httpError(403, "You do not have permission to delete facility bookings");
+  }
+
+  await FacilityBooking.deleteOne({ _id: doc._id });
+  logSaved("facility_bookings (deleted)", doc);
+  res.json({ deleted: doc.id, id: doc.id });
 }));
 
 export default router;
