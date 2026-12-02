@@ -4,7 +4,7 @@ import Resident from "../models/Resident.js";
 import { createWithId } from "../utils/nextId.js";
 import { asyncHandler, httpError } from "../middleware/errors.js";
 import { logSaved } from "../utils/log.js";
-import { pick, str } from "../utils/format.js";
+import { pick, str, fmtDateTime } from "../utils/format.js";
 import { requireRole, ADMIN, isAdmin, MAINTENANCE, GUARD } from "../middleware/auth.js";
 import { notifyUsers } from "../utils/notify.js";
 import User from "../models/User.js";
@@ -41,6 +41,13 @@ router.post("/", asyncHandler(async (req, res) => {
       .filter(Boolean);
     if (options.length < 2) throw httpError(400, "A poll needs at least 2 options");
     data.pollOptions = options.map((text) => ({ text }));
+    if (req.body.pollDeadline) {
+      const deadline = new Date(req.body.pollDeadline);
+      if (Number.isNaN(deadline.getTime()) || deadline <= new Date()) {
+        throw httpError(400, "Poll deadline must be a valid future date and time");
+      }
+      data.pollDeadline = deadline;
+    }
   }
   const doc = await createWithId(Notice, data, "notice", "NT-");
   logSaved("notices", doc);
@@ -53,10 +60,12 @@ router.post("/", asyncHandler(async (req, res) => {
       userFilter.flat = { $in: targetFlats };
     }
     const residents = await User.find(userFilter, { _id: 1 });
+    const deadlineText = doc.type === "Poll" && doc.pollDeadline ? ` (Vote by ${fmtDateTime(doc.pollDeadline)})` : "";
+    const msg = doc.body.length > 180 ? `${doc.body.slice(0, 177)}...` : doc.body;
     await notifyUsers(residents, {
       type: doc.category === "Security" ? "Security" : "Announcement",
       title: doc.type === "Poll" ? `New poll: ${doc.title}` : doc.title,
-      message: doc.body.length > 200 ? `${doc.body.slice(0, 197)}...` : doc.body,
+      message: `${msg}${deadlineText}`,
       link: "/notices", refId: doc.id, createdBy: req.user.name,
     });
   }
@@ -72,7 +81,17 @@ router.patch("/:id", requireRole(ADMIN), asyncHandler(async (req, res) => {
       ...(reqId.match(/^[0-9a-fA-F]{24}$/) ? [{ _id: reqId }] : []),
     ],
   };
-  const doc = await Notice.findOneAndUpdate(query, { $set: pick(req.body, ["title", "body", "pinned", "category", "audience"]) }, { new: true, runValidators: true });
+  const updates = pick(req.body, ["title", "body", "pinned", "category", "audience"]);
+  if (req.body.pollDeadline === null || req.body.pollDeadline === "") {
+    updates.pollDeadline = null;
+  } else if (req.body.pollDeadline) {
+    const deadline = new Date(req.body.pollDeadline);
+    if (Number.isNaN(deadline.getTime())) {
+      throw httpError(400, "Invalid poll deadline date");
+    }
+    updates.pollDeadline = deadline;
+  }
+  const doc = await Notice.findOneAndUpdate(query, { $set: updates }, { new: true, runValidators: true });
   if (!doc) throw httpError(404, "Notice not found");
   res.json(doc);
 }));
@@ -122,6 +141,9 @@ router.post("/:id/vote", asyncHandler(async (req, res) => {
   const doc = await Notice.findOne(query);
   if (!doc) throw httpError(404, "Notice not found");
   if (doc.type !== "Poll") throw httpError(400, "This notice is not a poll");
+  if (doc.pollDeadline && new Date(doc.pollDeadline) <= new Date()) {
+    throw httpError(403, "Voting for this poll has closed (deadline passed).");
+  }
   const index = Number(req.body.optionIndex);
   if (!Number.isInteger(index) || index < 0 || index >= (doc.pollOptions || []).length) {
     throw httpError(400, "Invalid poll option");

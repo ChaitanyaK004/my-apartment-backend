@@ -1,5 +1,5 @@
 import mongoose from "mongoose";
-import { fmtDate } from "../utils/format.js";
+import { fmtDate, fmtDateTime } from "../utils/format.js";
 
 const schema = new mongoose.Schema(
   {
@@ -15,6 +15,7 @@ const schema = new mongoose.Schema(
     createdBy: { type: String, trim: true },
     // Only used when type === "Poll"
     pollOptions: [{ text: { type: String, required: true, trim: true }, _id: false }],
+    pollDeadline: { type: Date },
     voters: [{ voter: String, optionIndex: Number, _id: false }],
   },
   { timestamps: true, id: false }
@@ -38,8 +39,11 @@ schema.set("toJSON", {
         };
       });
       ret.voters = voters.map((v) => ({ voter: v.voter, optionIndex: v.optionIndex }));
+      ret.pollDeadlineFormatted = ret.pollDeadline ? fmtDateTime(ret.pollDeadline) : null;
+      ret.isPollClosed = Boolean(ret.pollDeadline && new Date(ret.pollDeadline) <= new Date());
     } else {
       delete ret.pollOptions;
+      delete ret.pollDeadline;
       delete ret.voters;
     }
     return ret;
