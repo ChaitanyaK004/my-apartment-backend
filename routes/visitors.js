@@ -6,6 +6,7 @@ import { asyncHandler, httpError } from "../middleware/errors.js";
 import { requireRole, ADMIN, GUARD, RESIDENT, isResident } from "../middleware/auth.js";
 import { logSaved } from "../utils/log.js";
 import { fmtDateTime, pick, str } from "../utils/format.js";
+import { normalizePhone10, normalizeVehicleNumber } from "../utils/validation.js";
 import { bus, notifyFlat, notifyRoles } from "../utils/notify.js";
 
 const router = Router();
@@ -38,6 +39,11 @@ router.post("/", asyncHandler(async (req, res) => {
   const cleanFlat = isResident(req.user) ? req.user.flat : String(flat || "").trim().toUpperCase();
   if (isResident(req.user) && !cleanFlat) throw httpError(400, "Your account has no flat number. Ask the admin to update it.");
 
+  const cleanPhone = normalizePhone10(phone);
+  if (!cleanPhone) throw httpError(400, "Please enter a valid 10-digit phone number");
+  const cleanVehicle = normalizeVehicleNumber(vehicle);
+  if (cleanVehicle === null) throw httpError(400, "Invalid car/vehicle number. Use format like MH01AB1234 or leave blank");
+
   // "Who is calling the visitor": if the guard did not type the resident's name, look it up from the flat number.
   let visiting = isResident(req.user) ? req.user.name : String(resident || "").trim();
   if (!visiting && cleanFlat) {
@@ -51,7 +57,7 @@ router.post("/", asyncHandler(async (req, res) => {
   const doc = await createWithId(
     Visitor,
     {
-      name, purpose, flat: cleanFlat, phone, vehicle: vehicle || undefined,
+      name, purpose, flat: cleanFlat, phone: cleanPhone, vehicle: cleanVehicle,
       visitTime: visitTime || undefined,
       resident: visiting || undefined,
       status: finalStatus,
@@ -102,7 +108,18 @@ router.patch("/:id", asyncHandler(async (req, res) => {
     if (doc.status !== "Pending") throw httpError(409, `This visitor is already ${doc.status}`);
   } else {
     // Guard / Admin can correct the entry details too
-    doc.set(pick(req.body, EDITABLE));
+    const updates = pick(req.body, EDITABLE);
+    if (updates.phone !== undefined && updates.phone !== "") {
+      const cleanPhone = normalizePhone10(updates.phone);
+      if (!cleanPhone) throw httpError(400, "Please enter a valid 10-digit phone number");
+      updates.phone = cleanPhone;
+    }
+    if (updates.vehicle !== undefined) {
+      const cleanVehicle = normalizeVehicleNumber(updates.vehicle);
+      if (cleanVehicle === null) throw httpError(400, "Invalid car/vehicle number. Use format like MH01AB1234 or leave blank");
+      updates.vehicle = cleanVehicle;
+    }
+    doc.set(updates);
     if (req.body.flat) doc.flat = String(req.body.flat);
   }
 
