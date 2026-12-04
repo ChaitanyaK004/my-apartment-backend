@@ -23,6 +23,16 @@ const schema = new mongoose.Schema(
         addedAt: { type: Date, default: Date.now },
       },
     ],
+    notificationPrefs: {
+      type: Object,
+      default: () => ({
+        complaints: true,
+        payments: true,
+        visitors: true,
+        notices: true,
+        emergency: true,
+      }),
+    },
   },
   { timestamps: true }
 );

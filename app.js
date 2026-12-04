@@ -20,6 +20,7 @@ import notifications from "./routes/notifications.js";
 import payments from "./routes/payments.js";
 import facilities from "./routes/facilities.js";
 import community from "./routes/community.js";
+import utilities from "./routes/utilities.js";
 import { requireAuth } from "./middleware/auth.js";
 import { responseCache } from "./middleware/cache.js";
 
@@ -298,6 +299,7 @@ app.use("/api/notifications", requireAuth, notifications);
 app.use("/api/payments", requireAuth, payments);
 app.use("/api/facilities", requireAuth, facilities);
 app.use("/api/community", requireAuth, community);
+app.use("/api/utilities", requireAuth, utilities);
 
 // Serve frontend static files if built
 const frontendDist = path.join(__dirname, "../frontend/dist");

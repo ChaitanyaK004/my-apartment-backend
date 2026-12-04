@@ -141,10 +141,10 @@ router.post("/register", registerLimiter, asyncHandler(async (req, res) => {
 
 router.get("/me", requireAuth, (req, res) => res.json({ user: req.user }));
 
-// PATCH /api/auth/me   { name?, phone?, email? }
+// PATCH /api/auth/me   { name?, phone?, email?, notificationPrefs? }
 router.patch("/me", requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
-  const { name, phone, email } = req.body;
+  const { name, phone, email, notificationPrefs } = req.body;
   if (name && String(name).trim()) user.name = String(name).trim();
   if (phone !== undefined) user.phone = String(phone).trim();
   if (email && String(email).trim().toLowerCase() !== user.email) {
@@ -155,6 +155,22 @@ router.patch("/me", requireAuth, asyncHandler(async (req, res) => {
     }
     user.email = cleanEmail;
   }
+  if (notificationPrefs && typeof notificationPrefs === "object") {
+    const allowedKeys = ["complaints", "payments", "visitors", "notices", "emergency"];
+    const nextPrefs = {
+      complaints: true,
+      payments: true,
+      visitors: true,
+      notices: true,
+      emergency: true,
+      ...(user.notificationPrefs || {}),
+    };
+    for (const key of allowedKeys) {
+      if (key in notificationPrefs) nextPrefs[key] = Boolean(notificationPrefs[key]);
+    }
+    user.notificationPrefs = nextPrefs;
+    user.markModified("notificationPrefs");
+  }
   await user.save();
   // Also synchronize Resident profile if exists
   if (user.role === "Resident") {
@@ -164,6 +180,28 @@ router.patch("/me", requireAuth, asyncHandler(async (req, res) => {
     );
   }
   res.json({ user });
+}));
+
+// POST /api/auth/change-password   { currentPassword, newPassword, confirmPassword }
+router.post("/change-password", requireAuth, asyncHandler(async (req, res) => {
+  const { currentPassword = "", newPassword = "", confirmPassword = "" } = req.body || {};
+  if (!currentPassword || !newPassword) {
+    throw httpError(400, "Enter both your current password and a new password");
+  }
+  const ok = await bcrypt.compare(String(currentPassword), req.user.passwordHash);
+  if (!ok) {
+    throw httpError(401, "Current password is incorrect");
+  }
+  const problems = passwordProblems(String(newPassword));
+  if (problems.length) {
+    throw httpError(400, `New password needs ${problems.join(", ")}`);
+  }
+  if (confirmPassword !== undefined && String(newPassword) !== String(confirmPassword)) {
+    throw httpError(400, "New password and confirmation do not match");
+  }
+  req.user.passwordHash = await bcrypt.hash(String(newPassword), 10);
+  await req.user.save();
+  res.json({ ok: true, message: "Password updated successfully." });
 }));
 
 // GET /api/auth/me/members - get household members
