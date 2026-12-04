@@ -91,6 +91,51 @@ router.post("/", requireRole(ADMIN, RESIDENT), asyncHandler(async (req, res) => 
   res.status(201).json(doc);
 }));
 
+// Admin bulk-generate maintenance bills for multiple resident flats at once
+router.post("/bulk", requireRole(ADMIN), asyncHandler(async (req, res) => {
+  const { targets = [], month, amount = 4350, date } = req.body || {};
+  if (!Array.isArray(targets) || !targets.length) {
+    throw httpError(400, "Select at least one resident flat");
+  }
+  const cleanMonth = String(month || "").trim();
+  if (!cleanMonth) throw httpError(400, "Billing month is required");
+  const numericAmount = Number(amount) || 4350;
+  const cleanDate = String(date || "").trim() || new Date().toISOString().slice(0, 10);
+
+  const seen = new Set();
+  const created = [];
+  for (const t of targets) {
+    const flat = normalizeFlat(t?.flat) || String(t?.flat || "").trim().toUpperCase();
+    const resident = String(t?.resident || "").trim() || "Resident";
+    if (!flat || seen.has(flat)) continue;
+    seen.add(flat);
+
+    const doc = await createWithId(Payment, {
+      flat,
+      resident,
+      month: cleanMonth,
+      amount: numericAmount,
+      date: cleanDate,
+      status: "Pending",
+      method: "Unpaid",
+      residenceName: "Green Valley",
+    }, "payment", "PAY-", 4);
+    logSaved("payments (bulk)", doc);
+    emitPaymentUpdate("created", doc);
+    await notifyFlat(doc.flat, {
+      type: "Billing",
+      title: `Maintenance due for ${doc.month}`,
+      message: `₹${numericAmount.toLocaleString("en-IN")} maintenance bill generated for flat ${doc.flat}.`,
+      link: "/payments",
+      refId: doc.id,
+      createdBy: req.user.name,
+    });
+    created.push(doc);
+  }
+
+  res.status(201).json({ count: created.length, items: created });
+}));
+
 router.post("/:id/pay", asyncHandler(async (req, res) => {
   if (!isResident(req.user)) {
     throw httpError(403, "Only residents can pay maintenance bills. Society Admin can approve or reject submitted payments.");
