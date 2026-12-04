@@ -15,7 +15,8 @@ export function responseCache(ttlMs = 3000) {
       req.path.includes("/emergency") ||
       req.path.includes("/notifications") ||
       req.path.includes("/parking") ||
-      req.path.includes("/visitors")
+      req.path.includes("/visitors") ||
+      req.path.includes("/payments")
     ) {
       if (req.method !== "GET") {
         const prefix = req.baseUrl || req.path.split("/").slice(0, 3).join("/");

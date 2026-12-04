@@ -46,6 +46,7 @@ router.get("/stream", (req, res) => {
   const sendParking = (data) => res.write(`event: parking_updated\ndata: ${JSON.stringify(data)}\n\n`);
   const sendVisitor = (data) => res.write(`event: visitors_updated\ndata: ${JSON.stringify(data)}\n\n`);
   const sendUtilities = (data) => res.write(`event: utilities_updated\ndata: ${JSON.stringify(data)}\n\n`);
+  const sendPayments = (data) => res.write(`event: payments_updated\ndata: ${JSON.stringify(data)}\n\n`);
   const ping = setInterval(() => res.write(`: ping\n\n`), 25_000);
   bus.on(channel, send);
   bus.on("emergency:broadcast", sendEmergency);
@@ -53,6 +54,7 @@ router.get("/stream", (req, res) => {
   bus.on("parking:updated", sendParking);
   bus.on("visitors:updated", sendVisitor);
   bus.on("utilities:updated", sendUtilities);
+  bus.on("payments:updated", sendPayments);
   req.on("close", () => {
     clearInterval(ping);
     bus.off(channel, send);
@@ -61,6 +63,7 @@ router.get("/stream", (req, res) => {
     bus.off("parking:updated", sendParking);
     bus.off("visitors:updated", sendVisitor);
     bus.off("utilities:updated", sendUtilities);
+    bus.off("payments:updated", sendPayments);
   });
 });
 

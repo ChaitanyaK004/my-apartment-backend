@@ -5,13 +5,31 @@ import { asyncHandler, httpError } from "../middleware/errors.js";
 import { logSaved } from "../utils/log.js";
 import { pick, str, fmtDate } from "../utils/format.js";
 import { requireRole, ADMIN, RESIDENT, isResident } from "../middleware/auth.js";
-import { notifyFlat, notifyRoles } from "../utils/notify.js";
+import { bus, notifyFlat, notifyRoles } from "../utils/notify.js";
+import { normalizeFlat } from "../utils/validation.js";
 
 const router = Router();
 const regex = (q) => new RegExp(String(q).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
 
+function residentFlatFilter(user) {
+  const raw = String(user?.flat || "").trim().toUpperCase();
+  const norm = normalizeFlat(raw);
+  const candidates = [...new Set([raw, norm].filter(Boolean))];
+  if (!candidates.length) return { flat: "__none__" };
+  return candidates.length === 1 ? { flat: candidates[0] } : { flat: { $in: candidates } };
+}
+
+function emitPaymentUpdate(action, doc) {
+  const payload = doc?.toJSON ? doc.toJSON() : doc;
+  bus.emit("payments:updated", {
+    action,
+    flat: payload?.flat,
+    payment: payload,
+  });
+}
+
 router.get("/summary", requireRole(ADMIN, RESIDENT), asyncHandler(async (req, res) => {
-  const filter = isResident(req.user) ? { flat: req.user.flat || "__none__" } : {};
+  const filter = isResident(req.user) ? residentFlatFilter(req.user) : {};
   const all = await Payment.find(filter);
   const paid = all.filter((p) => p.status === "Paid");
   const pending = all.filter((p) => p.status === "Pending");
@@ -42,7 +60,7 @@ router.get("/summary", requireRole(ADMIN, RESIDENT), asyncHandler(async (req, re
 router.get("/", requireRole(ADMIN, RESIDENT), asyncHandler(async (req, res) => {
   const filter = {};
   for (const k of ["status", "flat", "month"]) if (req.query[k]) filter[k] = str(req.query[k]);
-  if (isResident(req.user)) filter.flat = req.user.flat || "__none__";
+  if (isResident(req.user)) Object.assign(filter, residentFlatFilter(req.user));
   if (req.query.q) {
     const q = regex(req.query.q);
     filter.$or = [{ resident: q }, { flat: q }, { id: q }, { month: q }];
@@ -54,13 +72,16 @@ router.post("/", requireRole(ADMIN, RESIDENT), asyncHandler(async (req, res) => 
   const data = pick(req.body, ["resident", "flat", "month", "amount", "date", "method", "status", "residenceName"]);
   if (isResident(req.user)) {
     if (!req.user.flat) throw httpError(400, "Your account has no flat assigned");
-    data.flat = req.user.flat;
+    data.flat = normalizeFlat(req.user.flat) || String(req.user.flat).trim().toUpperCase();
     data.resident = req.user.name;
+  } else if (data.flat) {
+    data.flat = normalizeFlat(data.flat) || String(data.flat).trim().toUpperCase();
   }
   const doc = await createWithId(Payment, data, "payment", "PAY-", 4);
   logSaved("payments", doc);
+  emitPaymentUpdate("created", doc);
   await notifyFlat(doc.flat, {
-    type: "System",
+    type: "Billing",
     title: `Maintenance due for ${doc.month}`,
     message: `₹${(doc.amount || 4350).toLocaleString("en-IN")} maintenance bill generated for flat ${doc.flat}.`,
     link: "/payments",
@@ -142,6 +163,7 @@ router.post("/:id/pay", asyncHandler(async (req, res) => {
     });
   }
 
+  emitPaymentUpdate("paid", doc);
   res.json(doc);
 }));
 
@@ -169,6 +191,7 @@ router.patch("/:id/approve", requireRole(ADMIN), asyncHandler(async (req, res) =
   doc.rejectionReason = undefined;
   await doc.save();
   logSaved("payments (approved by admin)", doc);
+  emitPaymentUpdate("approved", doc);
 
   await notifyFlat(doc.flat, {
     type: "System",
@@ -191,6 +214,7 @@ router.patch("/:id/reject", requireRole(ADMIN), asyncHandler(async (req, res) =>
   doc.rejectionReason = reason;
   await doc.save();
   logSaved("payments (rejected by admin)", doc);
+  emitPaymentUpdate("rejected", doc);
 
   await notifyFlat(doc.flat, {
     type: "System",
@@ -242,6 +266,7 @@ router.patch("/:id", requireRole(ADMIN), asyncHandler(async (req, res) => {
 
   await doc.save();
   logSaved("payments (updated)", doc);
+  emitPaymentUpdate("updated", doc);
   res.json(doc);
 }));
 
@@ -264,6 +289,7 @@ router.post("/:id/remind", requireRole(ADMIN), asyncHandler(async (req, res) => 
 router.delete("/:id", requireRole(ADMIN), asyncHandler(async (req, res) => {
   const doc = await Payment.findOneAndDelete(queryForId(req.params.id));
   if (!doc) throw httpError(404, "Payment record not found");
+  emitPaymentUpdate("deleted", doc);
   res.json({ deleted: req.params.id, id: doc.id });
 }));
 
