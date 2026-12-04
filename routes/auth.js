@@ -190,7 +190,7 @@ router.post("/change-password", requireAuth, asyncHandler(async (req, res) => {
   }
   const ok = await bcrypt.compare(String(currentPassword), req.user.passwordHash);
   if (!ok) {
-    throw httpError(401, "Current password is incorrect");
+    throw httpError(400, "Current password is incorrect");
   }
   const problems = passwordProblems(String(newPassword));
   if (problems.length) {
